@@ -1,0 +1,438 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum WorkplaceModel {
+  REMOTE
+  HYBRID
+  ONSITE
+}
+
+enum SourceType {
+  GREENHOUSE
+  ASHBY
+  SMARTRECRUITERS
+  WORKABLE
+  JSEARCH
+  ADZUNA
+}
+
+enum RunStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum RunTriggerType {
+  MANUAL_CREATE
+  MANUAL
+  SCHEDULED
+}
+
+enum ApplicationStage {
+  DISCOVERED
+  SHORTLISTED
+  TAILORED
+  READY
+  READY_TO_APPLY
+  APPLIED
+  INTERVIEW
+  REJECTED
+  ARCHIVED
+}
+
+enum TailoringStatus {
+  QUEUED
+  RUNNING
+  REVIEW_READY
+  REVISION_REQUESTED
+  FAILED
+  APPROVED
+}
+
+enum ResumeStatus {
+  QUEUED
+  PARSING
+  READY
+  PARSE_FAILED
+}
+
+enum MatchStatus {
+  PENDING
+  READY
+  SKIPPED
+  FAILED
+}
+
+enum WorkerJobType {
+  SEARCH_RUN
+  RESUME_PARSE
+  AI_MATCH
+  TAILORING_GENERATE
+  TAILORING_REVISION
+  PDF_RENDER
+}
+
+enum WorkerJobStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum ArtifactType {
+  RESUME_SOURCE
+  COVER_LETTER_SOURCE
+  RESUME_PDF
+  COVER_LETTER_PDF
+}
+
+model User {
+  id               String            @id @default(cuid())
+  email            String?           @unique
+  name             String
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  candidateProfile CandidateProfile?
+  resumes          Resume[]
+  savedSearches    SavedSearch[]
+  alertJobs        AlertJob[]
+  jobMatches       JobMatch[]
+  applications     Application[]
+}
+
+model CandidateProfile {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  targetTitles       Json
+  preferredLocations Json
+  workplaceTypes     Json
+  salaryMin          Int?
+  salaryMax          Int?
+  visaRequired       Boolean  @default(false)
+  excludedCompanies  Json
+  industries         Json
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Resume {
+  id               String           @id @default(cuid())
+  userId           String
+  name             String
+  originalFilename String
+  mimeType         String
+  sizeBytes        Int
+  storageKey       String           @unique
+  sha256           String
+  isDefault        Boolean          @default(false)
+  status           ResumeStatus     @default(QUEUED)
+  parsedText       String?
+  parsedJson       Json?
+  parsedAt         DateTime?
+  errorText        String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parseRuns        ResumeParseRun[]
+  savedSearches    SavedSearch[]
+  jobMatches       JobMatch[]
+  applications     Application[]
+}
+
+model ResumeParseRun {
+  id         String    @id @default(cuid())
+  resumeId   String
+  status     RunStatus @default(PENDING)
+  model      String?
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  errorText  String?
+  parsedText String?
+  parsedJson Json?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  resume     Resume    @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+}
+
+model SavedSearch {
+  id              String      @id @default(cuid())
+  userId          String
+  title           String
+  enabled         Boolean     @default(true)
+  scheduleHours   Int         @default(8)
+  sources         Json
+  filters         Json
+  resumeId        String?
+  lastRunAt       DateTime?
+  nextRunAt       DateTime?
+  latestRunStatus RunStatus?
+  latestRunId     String?
+  newMatchesCount Int         @default(0)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resume          Resume?     @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  searchRuns      SearchRun[]
+  alertJobs       AlertJob[]
+  jobMatches      JobMatch[]
+}
+
+model SearchRun {
+  id            String         @id @default(cuid())
+  savedSearchId String
+  triggerType   RunTriggerType
+  status        RunStatus      @default(PENDING)
+  startedAt     DateTime       @default(now())
+  finishedAt    DateTime?
+  stats         Json?
+  errorText     String?
+  savedSearch   SavedSearch    @relation(fields: [savedSearchId], references: [id], onDelete: Cascade)
+}
+
+model WorkerJob {
+  id          String          @id @default(cuid())
+  type        WorkerJobType
+  status      WorkerJobStatus @default(PENDING)
+  payload     Json
+  availableAt DateTime        @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  attempts    Int             @default(0)
+  errorText   String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([status, availableAt])
+}
+
+model SourceCatalog {
+  id             String          @id @default(cuid())
+  companyName    String
+  sourceType     SourceType
+  boardToken     String?
+  boardUrl       String?
+  companyDomain  String?
+  enabled        Boolean         @default(true)
+  priority       Int             @default(1)
+  useFixtures    Boolean         @default(true)
+  fixtureKey     String?
+  metadata       Json?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  jobOccurrences JobOccurrence[]
+
+  @@unique([companyName, sourceType])
+}
+
+model Job {
+  id                      String          @id @default(cuid())
+  canonicalHash           String          @unique
+  company                 String
+  title                   String
+  location                String
+  remoteType              WorkplaceModel?
+  employmentType          String?
+  descriptionRaw          String
+  responsibilities        Json            @default("[]")
+  requirements            Json
+  preferredQualifications Json            @default("[]")
+  benefits                Json            @default("[]")
+  techStack               Json
+  tags                    Json
+  department              String?
+  team                    String?
+  sourceMetadata          Json?
+  compensationMin         Int?
+  compensationMax         Int?
+  applyUrl                String
+  postedAt                DateTime?
+  sourcePriority          Int             @default(1)
+  status                  String          @default("active")
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+  occurrences             JobOccurrence[]
+  alertJobs               AlertJob[]
+  jobMatches              JobMatch[]
+  applications            Application[]
+}
+
+model JobOccurrence {
+  id              String        @id @default(cuid())
+  jobId           String
+  sourceType      SourceType
+  sourceCatalogId String
+  externalJobId   String
+  applyUrl        String
+  payload         Json
+  fetchedAt       DateTime      @default(now())
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  job             Job           @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  sourceCatalog   SourceCatalog @relation(fields: [sourceCatalogId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceCatalogId, externalJobId])
+}
+
+model AlertJob {
+  id              String      @id @default(cuid())
+  userId          String
+  savedSearchId   String
+  jobId           String
+  retrievalReason String
+  keywordHits     Json
+  titleHit        Boolean     @default(false)
+  descriptionHit  Boolean     @default(false)
+  firstSeenAt     DateTime    @default(now())
+  lastSeenAt      DateTime    @default(now())
+  dismissedAt     DateTime?
+  savedAt         DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  savedSearch     SavedSearch @relation(fields: [savedSearchId], references: [id], onDelete: Cascade)
+  job             Job         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  jobMatch        JobMatch?
+
+  @@unique([userId, jobId, savedSearchId])
+}
+
+model JobMatch {
+  id               String      @id @default(cuid())
+  userId           String
+  jobId            String
+  savedSearchId    String
+  alertJobId       String?     @unique
+  resumeId         String?
+  eligibilityScore Float
+  fitScore         Float
+  opportunityScore Float
+  finalScore       Float
+  grade            String
+  matchStatus      MatchStatus @default(PENDING)
+  aiMatchScore     Float?
+  confidence       Float?
+  strengths        Json        @default("[]")
+  gaps             Json        @default("[]")
+  summary          String?
+  recommended      Boolean     @default(false)
+  rationale        Json        @default("[]")
+  firstSeenAt      DateTime    @default(now())
+  lastSeenAt       DateTime    @default(now())
+  lastRankedAt     DateTime?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  user             User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job              Job         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  savedSearch      SavedSearch @relation(fields: [savedSearchId], references: [id], onDelete: Cascade)
+  alertJob         AlertJob?   @relation(fields: [alertJobId], references: [id], onDelete: SetNull)
+  resume           Resume?     @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, jobId, savedSearchId])
+}
+
+model Application {
+  id                       String           @id @default(cuid())
+  userId                   String
+  jobId                    String?
+  resumeId                 String?
+  title                    String
+  company                  String
+  location                 String
+  companyTag               String?
+  status                   ApplicationStage @default(SHORTLISTED)
+  tailoringStatus          TailoringStatus  @default(QUEUED)
+  createdAt                DateTime         @default(now())
+  updatedAt                DateTime         @updatedAt
+  appliedAt                DateTime?
+  interviewDate            DateTime?
+  interviewTime            String?
+  interviewType            String?
+  statusHistory            Json
+  resumeReady              Boolean          @default(false)
+  applyExecutionStatus     String?
+  applyExecutionRequestedAt DateTime?
+  user                     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job                      Job?             @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  resume                   Resume?          @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  currentPackage           ApplicationPackage?
+  tailoringRuns            TailoringRun[]
+  feedback                 PackageFeedback[]
+
+  @@index([userId, status])
+}
+
+model ApplicationPackage {
+  id                String              @id @default(cuid())
+  applicationId     String              @unique
+  status            TailoringStatus     @default(QUEUED)
+  resumeSource      Json                @default("{}")
+  coverLetterSource Json                @default("{}")
+  approvedAt        DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  application       Application         @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  artifacts         GeneratedArtifact[]
+  tailoringRuns     TailoringRun[]
+  feedback          PackageFeedback[]
+}
+
+model TailoringRun {
+  id                   String              @id @default(cuid())
+  applicationId        String
+  applicationPackageId String?
+  runType              String
+  status               TailoringStatus     @default(QUEUED)
+  model                String?
+  promptContext        Json?
+  output               Json?
+  resumeFeedback       String?
+  coverLetterFeedback  String?
+  startedAt            DateTime            @default(now())
+  finishedAt           DateTime?
+  errorText            String?
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+  application          Application         @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  applicationPackage   ApplicationPackage? @relation(fields: [applicationPackageId], references: [id], onDelete: SetNull)
+  feedback             PackageFeedback[]
+
+  @@index([applicationId, createdAt])
+}
+
+model GeneratedArtifact {
+  id                   String             @id @default(cuid())
+  applicationPackageId String
+  type                 ArtifactType
+  label                String
+  storageKey           String             @unique
+  mimeType             String
+  textContent          String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  applicationPackage   ApplicationPackage @relation(fields: [applicationPackageId], references: [id], onDelete: Cascade)
+
+  @@index([applicationPackageId, type])
+}
+
+model PackageFeedback {
+  id                   String              @id @default(cuid())
+  applicationId        String
+  applicationPackageId String?
+  tailoringRunId       String?
+  resumeFeedback       String?
+  coverLetterFeedback  String?
+  createdAt            DateTime            @default(now())
+  application          Application         @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  applicationPackage   ApplicationPackage? @relation(fields: [applicationPackageId], references: [id], onDelete: SetNull)
+  tailoringRun         TailoringRun?       @relation(fields: [tailoringRunId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, createdAt])
+}
